@@ -33,6 +33,8 @@ Routes (all require Cognito JWT unless noted):
   GET               /leaderboard                 (top 100 by XP: Rank, Name, XP, Grade)
   GET               /recommendations             (Home lesson carousel)
   PUT               /recommendations             (admin — curated list for the Melon Manager)
+  GET               /recommendations/{category}  (Study Science/Technology/Engineering carousel)
+  PUT               /recommendations/{category}  (admin — same JSON as PUT /recommendations)
   POST              /study/access                (learner heartbeat: topic minutes)
   GET               /admin/topics/{id}/usage     (admin — top 100 users on a topic)
   GET|POST          /mastery                     (list published / create+publish collection)
@@ -155,6 +157,9 @@ _ADMIN_VERIFY = re.compile(r"^/admin/payments/([^/]+)/([^/]+)/verify$")
 _SCHOOL_ID = re.compile(r"^/schools/([^/]+)$")
 _SCHOOL_APPROVE = re.compile(r"^/schools/([^/]+)/approve$")
 _ADMIN_TOPIC_USAGE = re.compile(r"^/admin/topics/([^/]+)/usage$")
+_REC_CATEGORY = re.compile(
+    r"^/recommendations/(science|technology|engineering)$", re.IGNORECASE
+)
 
 
 def handler(event: dict[str, Any], context: Any = None) -> dict[str, Any]:
@@ -265,6 +270,30 @@ def _route(
         try:
             return ok(
                 recommendation_service.set_home_recommendations(
+                    data.subject_ids,
+                    thumbnails=data.thumbnails,
+                    updated_by=user.user_id,
+                )
+            )
+        except ValueError as exc:
+            return bad_request(str(exc))
+
+    rec_cat = _REC_CATEGORY.match(path)
+    if rec_cat and method == "GET":
+        try:
+            return ok(
+                recommendation_service.list_category_recommendations(rec_cat.group(1))
+            )
+        except ValueError as exc:
+            return bad_request(str(exc))
+
+    if rec_cat and method == "PUT":
+        require_admin(user)
+        data = parse_body(RecommendationsUpdate, body)
+        try:
+            return ok(
+                recommendation_service.set_category_recommendations(
+                    rec_cat.group(1),
                     data.subject_ids,
                     thumbnails=data.thumbnails,
                     updated_by=user.user_id,

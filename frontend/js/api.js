@@ -72,6 +72,13 @@ const Api = (() => {
     },
     /** Home carousel: curated list, else top visited (or random) lessons. */
     recommendations: (token) => request("/recommendations", { token }),
+    /** Study Science / Technology / Engineering carousel. Same JSON as Home. */
+    categoryRecommendations: (token, category) => {
+      const slug = String(category || "")
+        .trim()
+        .toLowerCase();
+      return request(`/recommendations/${encodeURIComponent(slug)}`, { token });
+    },
     /** Honor-system: claim Facebook Follow → 6 months free subscription. */
     claimFacebookFollow: (token, body) =>
       request("/me/facebook/follow", { method: "POST", body, token }),

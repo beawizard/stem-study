@@ -1447,13 +1447,15 @@ const App = (() => {
       lessonCarouselHtml(group.items, {
         title: group.name,
         ariaLabel: group.name,
+        htmlPreview: true,
       })
     );
     if (other.length) {
       blocks.push(
         lessonCarouselHtml(other, {
-          title: "Other",
-          ariaLabel: "Other topics",
+          title: "Topic",
+          ariaLabel: "Topic",
+          htmlPreview: true,
         })
       );
     }
@@ -2091,9 +2093,20 @@ const App = (() => {
       ${recommendedLessonsHtml(state.recommendedLessons)}`;
   }
 
+  async function loadCategoryCarousel(tok, category) {
+    try {
+      const rec = await Api.categoryRecommendations(tok, category);
+      if (rec && Array.isArray(rec.items)) return rec.items;
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
   async function viewStudyTechnology() {
     const tok = token();
     let allSubjects = [];
+    const recPromise = loadCategoryCarousel(tok, "Technology");
     try {
       const data = await StudyCache.loadStudyData(tok, null);
       allSubjects = data.subjects || [];
@@ -2173,7 +2186,8 @@ const App = (() => {
     } else {
       readerHtml = `<p class="muted study-topic-desc">Select a Technology topic. Presentations appear as a picture book with audio and subtitles. Uploaded lessons show a summary, image, interactive HTML, and video.</p>`;
     }
-    const playlistHtml = playlistSectionsHtml(topics);
+    const recItems = await recPromise;
+    const playlistHtml = playlistSectionsHtml(recItems || topics);
     return stemCategoryShellHtml({
       cardClass: playlistHtml ? "" : "tech-landing-card",
       readerClass: "tech-landing-card",
@@ -2191,6 +2205,7 @@ const App = (() => {
   async function viewStudyLesson(category) {
     const tok = token();
     let allSubjects = [];
+    const recPromise = loadCategoryCarousel(tok, category);
     try {
       const data = await StudyCache.loadStudyData(tok, null);
       allSubjects = data.subjects || [];
@@ -2246,10 +2261,11 @@ const App = (() => {
         category
       )} topic to read the summary, open the interactive lesson, and follow the explainer video.</p>`;
     }
+    const recItems = await recPromise;
     return stemCategoryShellHtml({
       cardClass: "sci-landing-card",
       title: category,
-      playlistHtml: playlistSectionsHtml(topics),
+      playlistHtml: playlistSectionsHtml(recItems || topics),
       pickerHtml: studyTopicPickerHtml(topics, topicOptions),
       readerHtml,
     });

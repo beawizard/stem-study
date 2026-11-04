@@ -85,12 +85,13 @@ def access_sk(subject_id: str) -> str:
 
 
 def recommendations_pk() -> str:
-    """Single curated Home carousel list (Melon Manager / admin)."""
+    """Curated carousel lists (Home and Study Science/Technology/Engineering)."""
     return "CONFIG#RECOMMENDATIONS"
 
 
-def recommendations_sk() -> str:
-    return "HOME"
+def recommendations_sk(scope: str = "HOME") -> str:
+    """HOME is the login carousel. SCIENCE / TECHNOLOGY / ENGINEERING are Study."""
+    return scope
 
 
 def subject_pk(subject_id: str) -> str:

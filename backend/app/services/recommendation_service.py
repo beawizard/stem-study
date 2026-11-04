@@ -1,10 +1,15 @@
-"""Home recommended-lesson carousel.
+"""Home and Study recommended-lesson carousels.
 
 The Melon Manager bot (or an admin) can store an ordered subject list
 with PUT /recommendations, and an optional PNG or JPEG thumbnail for each id.
 Until that list exists, Home shows the two most
 visited topics in each STEM category. A category with no visits yet contributes
 two topics chosen at random, so a full catalog yields eight cards.
+
+Study Science, Technology, and Engineering use the same JSON on
+GET/PUT /recommendations/{science|technology|engineering}. An empty list
+clears that category's curated set; GET then returns every ready topic
+in the category, sorted by name.
 """
 
 from __future__ import annotations
@@ -14,9 +19,11 @@ from datetime import datetime, timezone
 from typing import Any
 
 from app import db, keys
+from app.playlists import public_playlist_fields
 from app.services.subject_service import _subject_category, _subject_topic
 
 STEM_ORDER = ("Science", "Technology", "Engineering", "Mathematics")
+CAROUSEL_CATEGORIES = ("Science", "Technology", "Engineering")
 PER_CATEGORY = 2
 
 
@@ -84,7 +91,7 @@ def _image_url(item: dict[str, Any]) -> str:
 
 
 def _card(item: dict[str, Any], pick: str) -> dict[str, Any]:
-    return {
+    row = {
         "subject_id": item.get("subject_id") or "",
         "category": _subject_category(item),
         "topic": _subject_topic(item),
@@ -94,10 +101,26 @@ def _card(item: dict[str, Any], pick: str) -> dict[str, Any]:
         "visit_count": int(item.get("visit_count") or 0),
         "pick": pick,
     }
+    row.update(public_playlist_fields(item))
+    return row
 
 
-def _load_curated() -> tuple[list[str], dict[str, str]]:
-    item = db.get_item(keys.recommendations_pk(), keys.recommendations_sk())
+def normalize_carousel_category(raw: str) -> str:
+    text = str(raw or "").strip()
+    for cat in CAROUSEL_CATEGORIES:
+        if text.lower() == cat.lower():
+            return cat
+    raise ValueError("category must be Science, Technology, or Engineering")
+
+
+def _scope_sk(category: str | None = None) -> str:
+    if not category:
+        return keys.recommendations_sk("HOME")
+    return keys.recommendations_sk(normalize_carousel_category(category).upper())
+
+
+def _load_curated(scope: str | None = None) -> tuple[list[str], dict[str, str]]:
+    item = db.get_item(keys.recommendations_pk(), _scope_sk(scope))
     if not item or item.get("deleted_at"):
         return [], {}
     raw = item.get("subject_ids") or []
@@ -116,6 +139,109 @@ def _load_curated() -> tuple[list[str], dict[str, str]]:
             if text and link:
                 thumbs[text] = link
     return ids, thumbs
+
+
+def _curated_cards(
+    curated_ids: list[str],
+    by_id: dict[str, Any],
+    thumbnails: dict[str, str],
+    *,
+    category: str | None = None,
+) -> list[dict[str, Any]]:
+    curated: list[dict[str, Any]] = []
+    for sid in curated_ids:
+        item = by_id.get(sid)
+        if not item:
+            continue
+        if category and _subject_category(item) != category:
+            continue
+        card = _card(item, "curated")
+        override = thumbnails.get(sid, "")
+        if override:
+            card["image_url"] = override
+        curated.append(card)
+    return curated
+
+
+def _catalog_items(subjects: list[dict[str, Any]], category: str) -> list[dict[str, Any]]:
+    pool = [
+        item
+        for item in subjects
+        if _eligible(item) and _subject_category(item) == category
+    ]
+    pool.sort(
+        key=lambda item: (
+            _subject_topic(item).lower(),
+            str(item.get("subject_id") or ""),
+        )
+    )
+    return [_card(item, "catalog") for item in pool]
+
+
+def _clean_ids(
+    subject_ids: list[str],
+    by_id: dict[str, Any],
+    *,
+    category: str | None = None,
+) -> list[str]:
+    clean: list[str] = []
+    for raw in subject_ids:
+        sid = str(raw or "").strip()
+        if not sid or sid in clean:
+            continue
+        if sid not in by_id:
+            raise ValueError(f"Unknown topic '{sid}'")
+        if category and _subject_category(by_id[sid]) != category:
+            raise ValueError(f"Topic '{sid}' is not a {category} topic")
+        clean.append(sid)
+    return clean
+
+
+def _merge_thumbnails(
+    clean: list[str],
+    by_id: dict[str, Any],
+    previous: dict[str, str],
+    thumbnails: dict[str, str] | None,
+) -> dict[str, str]:
+    clean_thumbs: dict[str, str] = {}
+    for sid in clean:
+        if sid in previous:
+            clean_thumbs[sid] = previous[sid]
+    for raw_id, raw_image in (thumbnails or {}).items():
+        sid = str(raw_id or "").strip()
+        image = str(raw_image or "").strip()
+        if not sid or not image:
+            continue
+        if sid not in by_id or sid not in clean:
+            raise ValueError(f"Thumbnail is not in subject_ids: '{sid}'")
+        clean_thumbs[sid] = _store_thumbnail(by_id[sid], image)
+    return clean_thumbs
+
+
+def _put_curated(
+    sk: str,
+    clean: list[str],
+    clean_thumbs: dict[str, str],
+    updated_by: str,
+) -> None:
+    pk = keys.recommendations_pk()
+    if not clean:
+        existing = db.get_item(pk, sk)
+        if existing:
+            db.delete_item(pk, sk)
+        return
+    db.put_item(
+        {
+            "PK": pk,
+            "SK": sk,
+            "entity_type": "RECOMMENDATIONS",
+            "subject_ids": clean,
+            "thumbnails": clean_thumbs,
+            "updated_at": _utcnow_iso(),
+            "updated_by": updated_by or "",
+            "deleted_at": "",
+        }
+    )
 
 
 def _pick_category(
@@ -165,15 +291,7 @@ def list_home_recommendations(rng: random.Random | None = None) -> dict[str, Any
     by_id = {str(item.get("subject_id") or ""): item for item in subjects}
     curated_ids, thumbnails = _load_curated()
     if curated_ids:
-        curated = []
-        for sid in curated_ids:
-            if sid not in by_id:
-                continue
-            card = _card(by_id[sid], "curated")
-            override = thumbnails.get(sid, "")
-            if override:
-                card["image_url"] = override
-            curated.append(card)
+        curated = _curated_cards(curated_ids, by_id, thumbnails)
         if curated:
             return {"source": "curated", "items": curated}
     items, source = _auto_items(subjects, chooser)
@@ -229,47 +347,43 @@ def set_home_recommendations(
     """
     subjects = _raw_subjects()
     by_id = {str(item.get("subject_id") or ""): item for item in subjects}
-    clean: list[str] = []
-    for raw in subject_ids:
-        sid = str(raw or "").strip()
-        if not sid or sid in clean:
-            continue
-        if sid not in by_id:
-            raise ValueError(f"Unknown topic '{sid}'")
-        clean.append(sid)
+    clean = _clean_ids(subject_ids, by_id)
     _, previous = _load_curated()
-    clean_thumbs: dict[str, str] = {}
-    for sid in clean:
-        if sid in previous:
-            clean_thumbs[sid] = previous[sid]
-    for raw_id, raw_image in (thumbnails or {}).items():
-        sid = str(raw_id or "").strip()
-        image = str(raw_image or "").strip()
-        if not sid or not image:
-            continue
-        if sid not in by_id or sid not in clean:
-            raise ValueError(f"Thumbnail is not in subject_ids: '{sid}'")
-        clean_thumbs[sid] = _store_thumbnail(by_id[sid], image)
-
-    pk = keys.recommendations_pk()
-    sk = keys.recommendations_sk()
-    if not clean:
-        existing = db.get_item(pk, sk)
-        if existing:
-            db.delete_item(pk, sk)
-        return list_home_recommendations()
-
-    now = _utcnow_iso()
-    db.put_item(
-        {
-            "PK": pk,
-            "SK": sk,
-            "entity_type": "RECOMMENDATIONS",
-            "subject_ids": clean,
-            "thumbnails": clean_thumbs,
-            "updated_at": now,
-            "updated_by": updated_by or "",
-            "deleted_at": "",
-        }
-    )
+    clean_thumbs = _merge_thumbnails(clean, by_id, previous, thumbnails)
+    _put_curated(_scope_sk(), clean, clean_thumbs, updated_by)
     return list_home_recommendations()
+
+
+def list_category_recommendations(category: str) -> dict[str, Any]:
+    """Cards for a Study Science, Technology, or Engineering carousel."""
+    cat = normalize_carousel_category(category)
+    subjects = _raw_subjects()
+    by_id = {str(item.get("subject_id") or ""): item for item in subjects}
+    curated_ids, thumbnails = _load_curated(cat)
+    if curated_ids:
+        curated = _curated_cards(curated_ids, by_id, thumbnails, category=cat)
+        if curated:
+            return {"source": "curated", "items": curated}
+    return {"source": "catalog", "items": _catalog_items(subjects, cat)}
+
+
+def set_category_recommendations(
+    category: str,
+    subject_ids: list[str],
+    *,
+    thumbnails: dict[str, str] | None = None,
+    updated_by: str = "",
+) -> dict[str, Any]:
+    """Replace a Study category carousel. An empty list restores the catalog.
+
+    JSON matches PUT /recommendations: {subject_ids, thumbnails}. Every id
+    must exist and belong to that category.
+    """
+    cat = normalize_carousel_category(category)
+    subjects = _raw_subjects()
+    by_id = {str(item.get("subject_id") or ""): item for item in subjects}
+    clean = _clean_ids(subject_ids, by_id, category=cat)
+    _, previous = _load_curated(cat)
+    clean_thumbs = _merge_thumbnails(clean, by_id, previous, thumbnails)
+    _put_curated(_scope_sk(cat), clean, clean_thumbs, updated_by)
+    return list_category_recommendations(cat)

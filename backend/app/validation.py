@@ -590,15 +590,16 @@ class SessionComplete(BaseModel):
 
 
 class RecommendationsUpdate(BaseModel):
-    """PUT /recommendations — curated Home carousel.
+    """PUT /recommendations and PUT /recommendations/{category}.
 
-    An empty list clears the curated set and Home falls back to
-    top-visited (or random) topics. The Melon Manager bot uses this.
+    An empty list clears the curated set. Home then falls back to
+    top-visited (or random) topics. A Study category falls back to every
+    ready topic in that category. The Melon Manager bot uses this.
     """
 
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
 
-    subject_ids: list[str] = Field(default_factory=list, max_length=24)
+    subject_ids: list[str] = Field(default_factory=list, max_length=100)
     # Optional PNG or JPEG for a subject in subject_ids, as base64
     # (or a data:image/...;base64 URL). Omitted ids keep the picture
     # already stored for that lesson.

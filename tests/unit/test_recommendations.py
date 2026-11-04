@@ -304,3 +304,171 @@ def test_first_access_increments_visit_count_once(dynamodb_table):
     access_service.record_topic_access("u-bea", "science-plants", elapsed_ms=0)
     subject = subject_service.get_subject("science-plants")
     assert int(subject.get("visit_count") or 0) == 2
+
+
+@pytest.mark.unit
+def test_category_catalog_lists_eligible_topics_sorted_by_name(dynamodb_table, user_headers):
+    _topic(
+        "science-z",
+        "Science",
+        "Zebras",
+        science_ready=True,
+        content_kind="lesson",
+    )
+    _topic(
+        "science-a",
+        "Science",
+        "Apples",
+        science_ready=True,
+        content_kind="lesson",
+        playlist_id="1234567890",
+        playlist_name="Fruit",
+        playlist_position=1,
+        playlist_sort=1,
+    )
+    _topic("science-draft", "Science", "Draft", content_kind="lesson")
+    _topic(
+        "engineering-a",
+        "Engineering",
+        "Bridges",
+        science_ready=True,
+        content_kind="lesson",
+    )
+    _topic(
+        "technology-show",
+        "Technology",
+        "Show",
+        presentation_ready=True,
+        content_kind="presentation",
+        pages=[{"index": 0, "image_url": "https://cdn.example/first.jpg"}],
+    )
+    _topic("mathematics-add", "Mathematics", "Addition")
+
+    listed = handler(make_event("GET", "/recommendations/science", headers=user_headers))
+    assert listed["statusCode"] == 200
+    body = json.loads(listed["body"])
+    assert body["source"] == "catalog"
+    assert [item["subject_id"] for item in body["items"]] == ["science-a", "science-z"]
+    apples = body["items"][0]
+    assert apples["playlist_name"] == "Fruit"
+    assert apples["playlist_id"] == "1234567890"
+    assert apples["pick"] == "catalog"
+
+    tech = handler(make_event("GET", "/recommendations/technology", headers=user_headers))
+    assert tech["statusCode"] == 200
+    tech_body = json.loads(tech["body"])
+    assert [item["subject_id"] for item in tech_body["items"]] == ["technology-show"]
+    assert tech_body["items"][0]["image_url"] == "https://cdn.example/first.jpg"
+
+    missing = handler(make_event("GET", "/recommendations/mathematics", headers=user_headers))
+    assert missing["statusCode"] == 404
+
+
+@pytest.mark.unit
+def test_category_put_matches_home_json_and_stays_off_home(
+    dynamodb_table, admin_headers, user_headers, monkeypatch
+):
+    _s3_env(monkeypatch)
+    _topic(
+        "science-a",
+        "Science",
+        "Plants",
+        science_ready=True,
+        content_kind="lesson",
+        visit_count=9,
+        image_url="https://cdn.example/plants.jpg",
+    )
+    _topic("science-b", "Science", "Rocks", science_ready=True, content_kind="lesson")
+    _topic(
+        "engineering-a",
+        "Engineering",
+        "Bridges",
+        science_ready=True,
+        content_kind="lesson",
+    )
+    _topic("mathematics-add", "Mathematics", "Addition")
+
+    denied = handler(
+        make_event(
+            "PUT",
+            "/recommendations/science",
+            headers=user_headers,
+            body=json.dumps({"subject_ids": ["science-b"]}),
+        )
+    )
+    assert denied["statusCode"] == 403
+
+    wrong = handler(
+        make_event(
+            "PUT",
+            "/recommendations/science",
+            headers=admin_headers,
+            body=json.dumps({"subject_ids": ["engineering-a"]}),
+        )
+    )
+    assert wrong["statusCode"] == 400
+    assert "not a Science topic" in json.loads(wrong["body"])["error"]
+
+    math_id = handler(
+        make_event(
+            "PUT",
+            "/recommendations/science",
+            headers=admin_headers,
+            body=json.dumps({"subject_ids": ["mathematics-add"]}),
+        )
+    )
+    assert math_id["statusCode"] == 400
+
+    saved = handler(
+        make_event(
+            "PUT",
+            "/recommendations/science",
+            headers=admin_headers,
+            body=json.dumps(
+                {
+                    "subject_ids": ["science-b", "science-a"],
+                    "thumbnails": {"science-b": _PNG_B64},
+                }
+            ),
+        )
+    )
+    assert saved["statusCode"] == 200, saved["body"]
+    body = json.loads(saved["body"])
+    assert body["source"] == "curated"
+    assert [item["subject_id"] for item in body["items"]] == ["science-b", "science-a"]
+    rocks = body["items"][0]["image_url"]
+    assert rocks.startswith("http://example.com/science/science-b/carousel/")
+    assert body["items"][1]["image_url"] == "https://cdn.example/plants.jpg"
+
+    listed = handler(make_event("GET", "/recommendations/SCIENCE", headers=user_headers))
+    assert listed["statusCode"] == 200
+    assert json.loads(listed["body"])["source"] == "curated"
+
+    home = handler(make_event("GET", "/recommendations", headers=user_headers))
+    home_body = json.loads(home["body"])
+    assert home_body["source"] != "curated"
+    assert "science-a" in _ids_for(home_body, "Science")
+
+    kept = handler(
+        make_event(
+            "PUT",
+            "/recommendations/science",
+            headers=admin_headers,
+            body=json.dumps({"subject_ids": ["science-b"]}),
+        )
+    )
+    assert kept["statusCode"] == 200
+    assert json.loads(kept["body"])["items"][0]["image_url"] == rocks
+
+    cleared = handler(
+        make_event(
+            "PUT",
+            "/recommendations/science",
+            headers=admin_headers,
+            body=json.dumps({"subject_ids": []}),
+        )
+    )
+    assert cleared["statusCode"] == 200
+    again = json.loads(cleared["body"])
+    assert again["source"] == "catalog"
+    assert [item["subject_id"] for item in again["items"]] == ["science-a", "science-b"]
