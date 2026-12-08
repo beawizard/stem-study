@@ -62,10 +62,25 @@ POST /admin/payments/{user_id}/{payment_id}/verify  # {"status":"verified"|"reje
 
 ```
 backend/app/          # Lambda code (handler, services, validation)
-frontend/             # Mobile-first SPA (HTML/CSS/JS + Cognito)
+frontend/             # Mobile-first SPA (HTML/CSS/JS + Cognito) — web + Admin
+mobile/               # Flutter learner app (iOS / Android / tablet)
 infrastructure/       # AWS CDK (Python)
+docs/mockups/         # Phone & tablet UI mockup PDF
 tests/                # pytest + moto (unit + integration)
 ```
+
+### Flutter mobile
+
+Same Cognito + HTTP API as the web SPA. Admin stays on web for v1.
+
+```bash
+cd mobile
+flutter pub get
+flutter run                              # dev API
+flutter run --dart-define=STEM_ENV=prod  # prod API
+```
+
+See `mobile/README.md` and `docs/mockups/mElon_Mobile_Tablet_UI_Mockups.pdf`.
 
 ## Local development
 

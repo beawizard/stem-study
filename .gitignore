@@ -27,6 +27,20 @@ infrastructure/.cdk.staging/
 .DS_Store
 *.log
 
+# Flutter
+mobile/.dart_tool/
+mobile/.flutter-plugins-dependencies
+mobile/.packages
+mobile/build/
+mobile/.pub-cache/
+mobile/.pub/
+mobile/ios/Pods/
+mobile/ios/.symlinks/
+mobile/ios/Flutter/Flutter.podspec
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/**/*.iml
+
 # Lambda package artifacts
 backend/package/
 backend/lambda_package/

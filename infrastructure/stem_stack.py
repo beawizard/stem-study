@@ -69,7 +69,13 @@ class StemStack(Stack):
         table = self._create_table(removal)
         user_pool, user_pool_client, admin_group = self._create_cognito(removal)
         frontend_bucket = self._create_frontend_bucket(removal, is_prod=is_prod)
-        fn = self._create_api_lambda(table, user_pool, frontend_bucket)
+        # HTTPS REST-style S3 URL works for native apps (ATS); website endpoint is HTTP-only.
+        s3_https_base = (
+            f"https://{frontend_bucket.bucket_name}.s3.{self.region}.amazonaws.com"
+        )
+        fn = self._create_api_lambda(
+            table, user_pool, frontend_bucket, public_base=s3_https_base
+        )
         http_api = self._create_http_api(fn, user_pool, user_pool_client)
 
         s3_website_url = f"http://{frontend_bucket.bucket_website_url}"
@@ -83,6 +89,8 @@ class StemStack(Stack):
                 # we only expose the CloudFront default HTTPS URL.
                 domain_name=None,
             )
+            # Prefer CloudFront HTTPS for Science/Technology media URLs.
+            fn.add_environment("FRONTEND_PUBLIC_BASE", frontend_url)
 
         s3deploy.BucketDeployment(
             self,
@@ -307,12 +315,11 @@ class StemStack(Stack):
         table: dynamodb.Table,
         user_pool: cognito.UserPool,
         frontend_bucket: s3.Bucket | None = None,
+        *,
+        public_base: str = "",
     ) -> lambda_.Function:
         package_dir = BACKEND_DIR / "lambda_package"
         asset_path = package_dir if package_dir.is_dir() else BACKEND_DIR
-        website_url = ""
-        if frontend_bucket is not None:
-            website_url = f"http://{frontend_bucket.bucket_website_url}"
         fn = lambda_.Function(
             self,
             "ApiFunction",
@@ -333,7 +340,7 @@ class StemStack(Stack):
                 or "",
                 "SES_FROM_EMAIL": self.node.try_get_context("sesFromEmail") or "",
                 "FRONTEND_BUCKET": frontend_bucket.bucket_name if frontend_bucket else "",
-                "FRONTEND_PUBLIC_BASE": website_url,
+                "FRONTEND_PUBLIC_BASE": public_base,
             },
             description=f"STEM Study API ({self.env_name}, ARM64)",
         )

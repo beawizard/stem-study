@@ -58,12 +58,24 @@ def _bucket() -> str:
 
 
 def _public_base() -> str:
+    """Public media base URL — prefer HTTPS (CloudFront / S3) for native apps."""
     base = (os.environ.get("FRONTEND_PUBLIC_BASE") or "").strip().rstrip("/")
     if base:
-        return base
+        # Native clients (iOS ATS / Android) require HTTPS.
+        if base.startswith("http://"):
+            https = base.replace("http://", "https://", 1)
+            # S3 website endpoints are HTTP-only; fall through to REST-style HTTPS.
+            if "s3-website" not in https:
+                return https
+        else:
+            return base
     bucket = _bucket()
-    region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "ap-southeast-1"
-    return f"http://{bucket}.s3-website-{region}.amazonaws.com"
+    region = (
+        os.environ.get("AWS_REGION")
+        or os.environ.get("AWS_DEFAULT_REGION")
+        or "ap-southeast-1"
+    )
+    return f"https://{bucket}.s3.{region}.amazonaws.com"
 
 
 def _s3():
